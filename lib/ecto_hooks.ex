@@ -598,10 +598,13 @@ defmodule EctoHooks do
 
     def unquote(hook)(struct, caller_function, delta) when is_struct(struct) do
       hook = unquote(hook)
+      schema = get_schema_module(struct)
 
-      struct
-      |> get_schema_module()
-      |> execute_hook(hook, struct, delta && Delta.new!(caller_function, hook, delta))
+      if hook_defined?(schema, hook, if(delta, do: 2, else: 1)) do
+        execute_hook(schema, hook, struct, delta && Delta.new!(caller_function, hook, delta))
+      else
+        struct
+      end
     end
 
     def unquote(hook)(data, _delta, _caller_function) do
@@ -615,6 +618,10 @@ defmodule EctoHooks do
     else
       struct.__struct__
     end
+  end
+
+  defp hook_defined?(schema, hook, arity) do
+    Code.ensure_loaded?(schema) and function_exported?(schema, hook, arity)
   end
 
   defp execute_hook(schema, hook, param_1, param_2) do
