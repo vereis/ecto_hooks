@@ -747,4 +747,50 @@ defmodule EctoHooks.RepoTest do
       end
     end
   end
+
+  describe "schemas without hooks" do
+    setup do
+      user =
+        %User{}
+        |> User.changeset(%{first_name: "Bob", last_name: "Dylan"})
+        |> Repo.insert!()
+
+      team =
+        %Team{}
+        |> Team.changeset(%{name: "Bob's team", owner_id: user.id})
+        |> Repo.insert!()
+
+      {:ok, user: user, team: team}
+    end
+
+    test "reads, inserts and preloads pass through and leave the hook state unchanged", ctx do
+      other_team =
+        %Team{}
+        |> Team.changeset(%{name: "Other team", owner_id: ctx.user.id})
+        |> Repo.insert!()
+
+      assert %Team{name: "Other team"} = other_team
+      assert %Team{name: "Bob's team"} = Repo.get!(Team, ctx.team.id)
+      assert length(Repo.all(Team)) == 2
+      assert %Team{owner: %User{id: user_id}} = Repo.preload(ctx.team, :owner)
+      assert user_id == ctx.user.id
+
+      assert EctoHooks.hooks_enabled?()
+      assert EctoHooks.hooks_ref_count() == 0
+    end
+
+    test "loading one inside a hook keeps hooks disabled until that hook returns", ctx do
+      put_hook(:after_get, fn %User{} = user, %Delta{} ->
+        _team = Repo.get!(Team, ctx.team.id)
+        send(self(), {:after_nested_read, EctoHooks.hooks_enabled?(), EctoHooks.in_hook?()})
+        user
+      end)
+
+      Repo.get!(User, ctx.user.id)
+
+      assert_received {:after_nested_read, false, true}
+      assert EctoHooks.hooks_enabled?()
+      assert EctoHooks.hooks_ref_count() == 0
+    end
+  end
 end
